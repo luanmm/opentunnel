@@ -1,7 +1,7 @@
 [package]
 name = "opentunnel"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
 
 [dependencies]
 anyhow = "1.0.101"
@@ -14,7 +14,7 @@ http-body-util = "0.1.3"
 hyper = { version = "1.8.1", features = ["client", "http1"] }
 hyper-util = { version = "0.1.20", features = ["tokio"] }
 libc = "0.2.180"
-nix = { version = "0.31.1", features = ["ioctl", "fs", "term", "signal", "poll", "user"] }
+nix = { version = "0.31.1", features = ["ioctl", "fs", "user"] }
 openssl = "0.10.75"
 roxmltree = "0.21.1"
 serde = { version = "1.0.228", features = ["derive"] }
@@ -24,6 +24,7 @@ tokio-openssl = "0.6.5"
 tokio-util = { version = "0.7.18", features = ["codec"] }
 tracing = { version = "0.1.44", features = ["max_level_debug"] }
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
+tun = { version = "^0.8", features = ["async"] }
 urlencoding = "2.1.3"
 
 [dev-dependencies]

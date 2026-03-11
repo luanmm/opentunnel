@@ -4,6 +4,7 @@ pub mod hdlc;
 pub mod http;
 pub mod io;
 pub mod ipv4;
+pub mod tun_iface;
 pub mod tunnel;
 
 use anyhow::Result;

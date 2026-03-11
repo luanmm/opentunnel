@@ -2,14 +2,16 @@ use crate::auth::{auth_get_config, auth_log_in, auth_request_vpn_allocation, aut
 use crate::config::Config;
 use crate::http::HttpClient;
 use crate::io::io_loop;
+use crate::tun_iface::{create_tun_interface, TunConfig};
 use anyhow::Result;
-use openssl::hash::{MessageDigest, hash};
+use openssl::hash::{hash, MessageDigest};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
 use openssl::x509::X509Ref;
 use std::pin::Pin;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio_openssl::SslStream;
+use tun::AbstractDevice;
 
 /// Calcula digest SHA-256 do certificado
 pub fn calculate_cert_digest(cert: &X509Ref) -> String {
@@ -117,19 +119,26 @@ pub async fn run_tunnel(config: &Config) -> Result<()> {
     let xml_config = auth_get_config(&client).await?;
     tracing::info!("Configuration fetched.");
 
-    // Spawn PPPD
-    let ifname = config.pppd_ifname.to_string();
-    let pty_master = spawn_pppd(config, &ifname)?;
-    tracing::info!("Spawning PPPD...");
+    // Create TUN interface
+    let tun_config = TunConfig {
+        name: config.pppd_ifname.clone(),
+        mtu: 1354,
+        address: Some("169.254.2.1".to_string()),
+    };
+    let tun_dev = create_tun_interface(&tun_config)?;
+    let ifname = tun_dev
+        .tun_name()
+        .unwrap_or_else(|_| config.pppd_ifname.clone());
 
     // Apply routes async
     let xml_clone = xml_config.clone();
+    let ifname_clone = ifname.clone();
     tokio::spawn(async move {
         for _ in 0..30 {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
             if let Ok(out) = std::process::Command::new("/usr/bin/ip")
-                .args(&["link", "show", &ifname])
+                .args(&["link", "show", &ifname_clone])
                 .output()
             {
                 if out.status.success() {
@@ -139,7 +148,7 @@ pub async fn run_tunnel(config: &Config) -> Result<()> {
                             && output_str.contains("UP")
                             && output_str.contains("LOWER_UP"))
                     {
-                        let _ = crate::ipv4::apply_xml_routes(&xml_clone, &ifname);
+                        let _ = crate::ipv4::apply_xml_routes(&xml_clone, &ifname_clone);
                         break;
                     }
 
@@ -161,84 +170,7 @@ pub async fn run_tunnel(config: &Config) -> Result<()> {
     tracing::info!("Switching to tunneling mode...");
 
     // IO Loop
-    io_loop(tunnel_stream, pty_master).await?;
+    io_loop(tunnel_stream, tun_dev).await?;
 
     Ok(())
-}
-
-fn spawn_pppd(config: &Config, ifname: &str) -> Result<std::os::unix::io::RawFd> {
-    use nix::pty::{ForkptyResult, forkpty};
-    use nix::unistd::execv;
-    use std::ffi::CString;
-    use std::os::fd::IntoRawFd;
-
-    match unsafe { forkpty(None, None) } {
-        Ok(ForkptyResult::Parent { child, master }) => {
-            tracing::debug!("PPPD spawned with PID {}", child);
-            Ok(master.into_raw_fd())
-        }
-        Ok(ForkptyResult::Child) => {
-            let pppd_path = CString::new("/usr/sbin/pppd").unwrap();
-            let mut args = vec![
-                pppd_path.clone(),
-                CString::new("230400").unwrap(),
-                CString::new(":169.254.2.1").unwrap(),
-                CString::new("noipdefault").unwrap(),
-                CString::new("ipcp-accept-local").unwrap(),
-                CString::new("noaccomp").unwrap(),
-                CString::new("noauth").unwrap(),
-                CString::new("default-asyncmap").unwrap(),
-                CString::new("nopcomp").unwrap(),
-                CString::new("receive-all").unwrap(),
-                CString::new("nodefaultroute").unwrap(),
-                CString::new("nodetach").unwrap(),
-                CString::new("lcp-max-configure").unwrap(),
-                CString::new("40").unwrap(),
-                CString::new("mru").unwrap(),
-                CString::new("1354").unwrap(),
-                CString::new("ifname").unwrap(),
-                CString::new(ifname).unwrap(),
-            ];
-
-            if config.pppd_use_peerdns {
-                args.push(CString::new("usepeerdns").unwrap());
-            }
-
-            if let Some(log) = &config.pppd_log
-                && let Some(path) = log.to_str()
-            {
-                args.push(CString::new("debug").unwrap());
-                args.push(CString::new("logfile").unwrap());
-                args.push(CString::new(path).unwrap());
-            } else {
-                /*
-                 * pppd defaults to logging to fd=1, clobbering the
-                 * actual PPP data
-                 */
-                args.push(CString::new("logfd").unwrap());
-                args.push(CString::new("2").unwrap());
-            }
-
-            if let Some(plugin) = &config.pppd_plugin
-                && let Some(path) = plugin.to_str()
-            {
-                args.push(CString::new("plugin").unwrap());
-                args.push(CString::new(path).unwrap());
-            }
-
-            if let Some(ipparam) = &config.pppd_ipparam {
-                args.push(CString::new("ipparam").unwrap());
-                args.push(CString::new(ipparam.to_string()).unwrap());
-            }
-
-            if let Some(system) = &config.pppd_system {
-                args.push(CString::new("system").unwrap());
-                args.push(CString::new(system.to_string()).unwrap());
-            }
-
-            let _ = execv(&pppd_path, &args);
-            std::process::exit(1);
-        }
-        Err(e) => anyhow::bail!("forkpty failed: {}", e),
-    }
 }
