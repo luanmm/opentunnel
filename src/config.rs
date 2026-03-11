@@ -50,8 +50,12 @@ pub struct Config {
     #[arg(long, value_hint = clap::ValueHint::ExecutablePath, help = "Use specified pppd plugin instead of configuring resolver and routes directly.")]
     pub pppd_plugin: Option<PathBuf>,
 
-    #[arg(long, help = "Set the pppd interface name, if supported by pppd.")]
-    pub pppd_ifname: Option<String>,
+    #[arg(
+        long,
+        default_value = "ppp0",
+        help = "Set the pppd interface name, if supported by pppd."
+    )]
+    pub pppd_ifname: String,
 
     #[arg(
         long,
@@ -64,9 +68,6 @@ pub struct Config {
         help = "Connect to the specified system as defined in /etc/ppp/ppp.conf."
     )]
     pub pppd_system: Option<String>,
-
-    #[arg(long, help = "Bind to interface.")]
-    pub ifname: Option<String>,
 
     #[arg(long, help = "Do not configure routes.")]
     pub no_routes: bool,

@@ -39,7 +39,7 @@ pub struct ParsedIpv4 {
 }
 
 fn add_route(route_addr: &str, gateway_ip: &str, iface: &str) {
-    let out = Command::new("ip")
+    let out = Command::new("/usr/bin/ip")
         .args(&["route", "add", route_addr, "via", gateway_ip, "dev", iface])
         .status();
 
@@ -69,13 +69,14 @@ pub fn apply_xml_routes(xml: &str, iface: &str) -> Result<()> {
     let parsed = parse_ipv4(xml)?;
 
     // Apply DNS servers
-    let out = Command::new("resolvectl")
+    tracing::info!("Assigning DNS servers on {}", iface);
+
+    let out = Command::new("/usr/bin/resolvectl")
         .arg("dns")
         .arg(iface)
         .args(&parsed.dns)
         .output()
         .context(format!("Failed to set DNS on {}.", iface))?;
-
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         tracing::warn!("Failed to set DNS on {}.", err);
@@ -86,7 +87,7 @@ pub fn apply_xml_routes(xml: &str, iface: &str) -> Result<()> {
         let gateway_addr = format!("{}/32", gateway_ip);
         tracing::info!("Assigning address {} to interface {}", gateway_addr, iface);
 
-        let out = Command::new("ip")
+        let out = Command::new("/usr/bin/ip")
             .args(&["addr", "add", &gateway_addr, "dev", iface])
             .output()
             .context("Failed to execute ip addr add")?;

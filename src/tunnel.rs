@@ -7,7 +7,6 @@ use openssl::hash::{MessageDigest, hash};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
 use openssl::x509::X509Ref;
 use std::pin::Pin;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio_openssl::SslStream;
@@ -79,19 +78,6 @@ pub async fn ssl_connect(config: &Config) -> Result<SslStream<TcpStream>> {
     Ok(ssl_stream)
 }
 
-pub fn get_ifname(config: &Config) -> String {
-    if let Some(ifname) = &config.ifname {
-        return ifname.to_string();
-    }
-
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos() as u64;
-
-    return format!("otvpn{:08x}", nanos);
-}
-
 pub async fn run_tunnel(config: &Config) -> Result<()> {
     tracing::info!("Connecting to {}:{}", config.host, config.port);
 
@@ -132,10 +118,9 @@ pub async fn run_tunnel(config: &Config) -> Result<()> {
     tracing::info!("Configuration fetched.");
 
     // Spawn PPPD
-    let pty_master = spawn_pppd(config)?;
+    let ifname = config.pppd_ifname.to_string();
+    let pty_master = spawn_pppd(config, &ifname)?;
     tracing::info!("Spawning PPPD...");
-
-    let ifname = get_ifname(config);
 
     // Apply routes async
     let xml_clone = xml_config.clone();
@@ -143,7 +128,7 @@ pub async fn run_tunnel(config: &Config) -> Result<()> {
         for _ in 0..30 {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
-            if let Ok(out) = std::process::Command::new("ip")
+            if let Ok(out) = std::process::Command::new("/usr/bin/ip")
                 .args(&["link", "show", &ifname])
                 .output()
             {
@@ -181,7 +166,7 @@ pub async fn run_tunnel(config: &Config) -> Result<()> {
     Ok(())
 }
 
-fn spawn_pppd(config: &Config) -> Result<std::os::unix::io::RawFd> {
+fn spawn_pppd(config: &Config, ifname: &str) -> Result<std::os::unix::io::RawFd> {
     use nix::pty::{ForkptyResult, forkpty};
     use nix::unistd::execv;
     use std::ffi::CString;
@@ -211,6 +196,8 @@ fn spawn_pppd(config: &Config) -> Result<std::os::unix::io::RawFd> {
                 CString::new("40").unwrap(),
                 CString::new("mru").unwrap(),
                 CString::new("1354").unwrap(),
+                CString::new("ifname").unwrap(),
+                CString::new(ifname).unwrap(),
             ];
 
             if config.pppd_use_peerdns {
@@ -242,11 +229,6 @@ fn spawn_pppd(config: &Config) -> Result<std::os::unix::io::RawFd> {
             if let Some(ipparam) = &config.pppd_ipparam {
                 args.push(CString::new("ipparam").unwrap());
                 args.push(CString::new(ipparam.to_string()).unwrap());
-            }
-
-            if let Some(ifname) = &config.pppd_ifname {
-                args.push(CString::new("ifname").unwrap());
-                args.push(CString::new(ifname.to_string()).unwrap());
             }
 
             if let Some(system) = &config.pppd_system {
